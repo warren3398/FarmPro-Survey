@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FARMPro Admin Reports</title><style>
 :root{font-family:system-ui,Arial;color:#163b2b;background:#f5f8f6}*{box-sizing:border-box}body{margin:0}header{background:#087a4d;color:white;padding:18px 22px}main{max-width:1150px;margin:auto;padding:20px}.card{background:white;border:1px solid #dce7e0;border-radius:14px;padding:18px;margin-bottom:15px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.num{font-size:30px;font-weight:800}input,button,select{padding:11px;border:1px solid #bcd1c4;border-radius:9px;font:inherit}button{background:#087a4d;color:white;cursor:pointer}button:disabled{opacity:.5}input{max-width:100%;width:330px}label{display:block;margin:10px 0 5px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px;border-bottom:1px solid #e1e9e4;text-align:left}th{background:#f2f7f4}#tableWrap{overflow:auto}.muted{color:#667b6e}.error{color:#a11b1b}a{color:inherit}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}</style></head><body><header><strong>FARMPro Survey — Admin Dashboard</strong></header><main>
 <section class="card" id="loginPanel"><h2>Administrator sign in</h2><p class="muted">Enter your administrator email to receive a secure sign-in link. No password required.</p><form id="loginForm"><label>Email</label><input type="email" id="email" autocomplete="username" required value="delrosariowarren.3398@gmail.com"><div class="actions"><button type="submit">Email me a sign-in link</button></div></form><p id="loginMsg" role="status"></p></section>
-<section id="dashboard" hidden><div class="actions"><button id="refresh">Refresh data</button><button id="export">Download CSV report</button><button id="logout">Sign out</button><a href="./">Back to survey</a></div><p id="status" role="status"></p><div class="grid" id="metrics"></div><section class="card"><h2>Crop-level cost and return report</h2><p class="muted">Values are computed from synchronized submission raw data. Empty ratios indicate zero denominator.</p><label for="municipality">Filter by municipality</label><select id="municipality"><option value="">All municipalities</option></select><div id="tableWrap"></div></section></section></main>
+<section id="dashboard" hidden><div class="actions"><button id="refresh">Refresh data</button><button id="export">Download CSV report</button><button id="logout">Sign out</button><a href="./">Back to survey</a></div><section class="card"><h2>Provincial Cost Reference Database</h2><p class="muted">Publish complete province-specific cost rates (PHP/ha). Regional, proxy and incomplete rows are excluded. Publishing replaces the active catalog; earlier versions remain in R2.</p><p id="referenceStatus" role="status"></p><label for="referenceFile">Upload reference Excel or CSV</label><input id="referenceFile" type="file" accept=".xlsx,.csv"><div class="actions"><button id="publishReferences" disabled>Publish approved references</button><button id="downloadTemplate" type="button">Download CSV template</button></div><p id="referencePreview" role="status"></p></section><p id="status" role="status"></p><div class="grid" id="metrics"></div><section class="card"><h2>Crop-level cost and return report</h2><p class="muted">Values are computed from synchronized submission raw data. Empty ratios indicate zero denominator.</p><label for="municipality">Filter by municipality</label><select id="municipality"><option value="">All municipalities</option></select><div id="tableWrap"></div></section></section></main>
 <script type="module">
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.10';
 const supabase=createClient('https://mztgzswqjkjsqllwmmtf.supabase.co','sb_publishable_tsdXRlwESHukN0PezxMtQQ_xsfByNrQ');
@@ -29,5 +29,54 @@ $('loginForm').onsubmit=async e=>{e.preventDefault();$('loginMsg').textContent='
 $('logout').onclick=async()=>{await supabase.auth.signOut();report=[];show(false)};
 $('refresh').onclick=async()=>{try{await load()}catch(e){$('status').textContent=e.message;$('status').className='error'}};
 async function init(){const {data}=await supabase.auth.getUser();if(!data?.user){show(false);return}show(true);try{await load()}catch(e){$('status').textContent='Access denied or reporting unavailable: '+e.message;$('status').className='error'}}
+
+const referenceEndpoint='https://farmpro-cost-reference.delrosariowarren-3398.workers.dev/references';
+ const norm=v=>String(v??'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+ const hdr=v=>norm(v).replace(/[^a-z0-9]/g,'');
+ const val=v=>{if(v==null||String(v).trim()==='')return null;const n=Number(String(v).replace(/[₱,]/g,''));return Number.isFinite(n)&&n>=0?n:null};
+ function parse(rows){
+  const h=rows[0]?.map(hdr)||[];
+  const idx=(...names)=>names.map(hdr).map(n=>h.indexOf(n)).find(i=>i>=0)??-1;
+  const fields={province:idx('Province','Scope / location'),scope:idx('Scope / location','Province'),crop:idx('Crop','Crop name'),system:idx('System / basis','Production system'),period:idx('Reference period','Reference year'),material:idx('Material PHP/ha','Material cost per ha'),labor:idx('Labor PHP/ha','Labor cost per ha'),other:idx('Other PHP/ha','Other cost per ha'),total:idx('Total cost PHP/ha','Total cost per ha'),evidence:idx('Evidence class'),source:idx('Source / table','Source'),url:idx('Source URL'),qc:idx('QC / limitations')};
+  if(['province','crop','system','period','material','labor','total','evidence','source'].some(k=>fields[k]<0))return {accepted:[],rejected:0,recognized:false};
+  const accepted=[];let rejected=0;
+  for(const row of rows.slice(1)){
+   if(!row.some(x=>String(x??'').trim()))continue;
+   const get=k=>fields[k]<0?'':String(row[fields[k]]??'').trim();
+   const r={province:get('province'),crop:get('crop'),system:get('system'),period:get('period'),evidence:get('evidence'),source:get('source'),url:get('url'),qc:get('qc'),material:val(get('material')),labor:val(get('labor')),other:val(get('other')),total:val(get('total'))};
+   if(r.other===null&&r.material!==null&&r.labor!==null&&r.total!==null&&Math.abs(r.total-r.material-r.labor)<.05)r.other=0;
+   const good=r.province&&r.crop&&r.system&&r.period&&r.source&&norm(r.province)===norm(get('scope'))&&/\bprovincial\b/.test(norm(r.evidence))&&!/regional|cluster|proxy|partial|candidate|national|unverified|incomplete/.test(norm(r.evidence+' '+r.qc))&&[r.material,r.labor,r.other,r.total].every(x=>x!==null)&&r.total>0&&Math.abs(r.material+r.labor+r.other-r.total)<.05;
+   if(!good){rejected++;continue}
+   r.id=JSON.stringify([norm(r.province),norm(r.crop),norm(r.system),r.period,r.source,r.material,r.labor,r.other,r.total]);
+   accepted.push(r);
+  }
+  return {accepted,rejected,recognized:true};
+ }
+
+
+let staged=null;
+async function refreshReferences(){try{const r=await fetch(referenceEndpoint,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const p=await r.json();$('referenceStatus').textContent=p.records.length+' active provincial records · '+(p.version||'No catalog published yet')}catch(e){$('referenceStatus').textContent='Reference API unavailable: '+e.message}}
+$('referenceFile').onchange=async()=>{
+ staged=null;$('publishReferences').disabled=true;
+ try{
+  const file=$('referenceFile').files[0];if(!file)return;if(file.size>20*1024*1024)throw Error('Maximum file size is 20 MB.');
+  if(!window.XLSX)await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=ok;s.onerror=()=>fail(Error('Spreadsheet reader unavailable'));document.head.append(s)});
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let all=[],excluded=0,recognized=0;
+  for(const name of wb.SheetNames){const p=parse(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',blankrows:false}));all.push(...p.accepted);excluded+=p.rejected;recognized+=Number(p.recognized)}
+  if(!recognized)throw Error('Unrecognized column format. Download the CSV template.');
+  all=[...new Map(all.map(x=>[x.id,x])).values()];
+  if(!all.length)throw Error('0 eligible records; '+excluded+' excluded. Existing catalog retained.');
+  staged=all;$('referencePreview').textContent=all.length+' eligible records across '+new Set(all.map(x=>norm(x.province))).size+' provinces. '+excluded+' excluded. Review source evidence before publishing.';$('publishReferences').disabled=false;
+ }catch(e){$('referencePreview').textContent=e.message}
+};
+$('publishReferences').onclick=async()=>{
+ if(!staged||!confirm('Publish '+staged.length+' provincial records and replace the active catalog?'))return;
+ $('publishReferences').disabled=true;
+ try{const {data}=await supabase.auth.getSession();if(!data?.session)throw Error('Sign in again.');
+ const r=await fetch(referenceEndpoint,{method:'PUT',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},body:JSON.stringify({records:staged})});const p=await r.json();if(!r.ok)throw Error(p.error||'Publication failed');staged=null;$('referenceFile').value='';$('referencePreview').textContent='Published '+p.count+' records.';await refreshReferences()}catch(e){$('referencePreview').textContent=e.message;$('publishReferences').disabled=!staged}
+};
+$('downloadTemplate').onclick=()=>{const a=document.createElement('a');const csv='Province,Crop,System / basis,Reference period,Material PHP/ha,Labor PHP/ha,Other PHP/ha,Total cost PHP/ha,Evidence class,Source / table,Source URL,QC / limitations\r\n';const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.href=url;a.download='FARMPro_Provincial_Reference_Template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+
 init();
+refreshReferences();
 </script></body></html>
