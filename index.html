@@ -145,7 +145,7 @@ h2,h3{color:#124c37!important}
 <div class="page"><div class="card"><h2>🌱 Cropping Season</h2><div class="grid"><div><label>Season *</label><select id="season"><option>1st Cropping</option><option>2nd Cropping</option><option>3rd Cropping</option><option>Other</option></select></div><div><label>Cropping Year *</label><input id="year" type="number"></div><div><label>Start Date</label><input id="start" type="date"></div><div><label>End Date</label><input id="end" type="date"></div></div></div></div>
 <div class="page"><div class="card"><h2>🌾 Crops Planted & Costing</h2>
 <div class="notice">FARMPro automatically uses complete matching provincial reference costs. Actual quantities, rates and activities are collected only when no applicable reference is available.</div>
-<div id="crops"></div><button type="button" class="primary" onclick="addCrop()">＋ Add Crop</button>
+<datalist id="fpOnionTypes"><option value="Onion (Red)"></option><option value="Onion (Multiplier)"></option><option value="Onion (White)"></option><option value="Onion (Yellow)"></option></datalist><div id="crops"></div><button type="button" class="primary" onclick="addCrop()">＋ Add Crop</button>
 <div id="areaWarn" class="notice" style="margin-top:12px">Total crop area must not exceed parcel area.</div>
 <button type="button" id="reviewSurveyBtn" class="primary" style="width:100%;margin-top:14px;padding:14px;font-size:16px" onclick="openReview()">Review Survey →</button>
 </div></div>
@@ -185,7 +185,8 @@ const FPRef=(()=>{
 
  const endpoint='https://farmpro-cost-reference.delrosariowarren-3398.workers.dev/references';
  let data=[],version=null,loaded=false,loading=null;
- const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&norm(r.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||(['irrigated','rainfed'].includes(norm(irrig))&&norm(r.system).includes(norm(irrig)))));
+ const cropKey=v=>{const n=norm(v);return ({'red onion':'onion (red)','multiplier onion':'onion (multiplier)','shallot':'onion (multiplier)','kamote':'sweet potato','sweetpotato':'sweet potato'})[n]||n};
+ const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&cropKey(r.crop)===cropKey(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||(['irrigated','rainfed'].includes(norm(irrig))&&norm(r.system).includes(norm(irrig)))));
  function cache(write,value){return new Promise((resolve,reject)=>{
    const q=indexedDB.open('FarmProReferenceCache',1);q.onupgradeneeded=()=>q.result.createObjectStore('reference');q.onerror=()=>reject(q.error);
    q.onsuccess=()=>{const d=q.result,t=d.transaction('reference',write?'readwrite':'readonly'),s=t.objectStore('reference'),r=write?s.put(value,'current'):s.get('current');t.oncomplete=()=>{d.close();resolve(r.result)};t.onerror=()=>{d.close();reject(t.error)}};
@@ -204,7 +205,7 @@ const FPRef=(()=>{
   const province=document.getElementById('province')?.value||'',crop=c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname')?.value||'',irrig=document.getElementById('irrig')?.value||'';
   const candidates=matches(province,crop,irrig);
   let pinned=null;try{pinned=JSON.parse(pin.value||'null')}catch{}
-  if(pinned&&norm(pinned.province)===norm(province)&&norm(pinned.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
+  if(pinned&&norm(pinned.province)===norm(province)&&cropKey(pinned.crop)===cropKey(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
   const matchKey=JSON.stringify([norm(province),norm(crop),norm(irrig)]), signature=JSON.stringify(candidates.map(r=>r.id));
   if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.value=candidates.some(r=>r.id===prior)?prior:'';sel.dataset.signature=signature;}
   // Single matching province/crop reference is automatic; multiple systems require explicit selection.
@@ -214,7 +215,7 @@ const FPRef=(()=>{
   const ref=candidates.find(r=>r.id===sel.value)||null;
   pin.value=ref?JSON.stringify({...ref,dataset_version:ref.dataset_version||version}):'';
   const unavailable=!loaded&&!ref;const pending=unavailable||(candidates.length>1&&!sel.value);
-  msg.textContent=ref?'Provincial reference • '+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha.':unavailable?'Reference database not yet initialized. Connect to the internet before completing this interview.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
+  msg.textContent=ref?(ref.evidence.toLowerCase().includes('historical')?'Historical provincial estimate (nominal reference-year PHP; not current actual cost) • ':'Provincial reference • ')+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha. '+(ref.qc||''):unavailable?'Reference database not yet initialized. Connect to the internet before completing this interview.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
   c.querySelectorAll('.costsec').forEach(e=>{e.hidden=!!ref||pending;e.style.display=ref||pending?'none':''});
   return {ref,pending};
  }
@@ -279,7 +280,7 @@ function openReview(){
    if(FPRef.resolve(c).pending){alert('Load the provincial reference database and select the applicable reference if multiple records match.');return;}
    const group=c.querySelector('.cropname')?.value||'Crop';
    const specific=c.querySelector('.specificcrop')?.value.trim()||'';
-   if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other'].includes(group) && !specific){
+   if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other','Onion'].includes(group) && !specific){
      alert('Please specify the crop under '+group+'.');return;
    }
    if(!(nv(c,'.area')>0)){alert('Please enter the area for '+(specific||group)+'.');return;}
@@ -309,7 +310,7 @@ function validatePage(){
     if(!cs.length) return alert('Please add at least one crop before continuing.'),false;
     for(const c of cs){
       const name=c.querySelector('.cropname').value;
-      if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other'].includes(name) && !c.querySelector('.specificcrop').value.trim()) return alert('Specify the crop under '+name+'.'),false;
+      if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other','Onion'].includes(name) && !c.querySelector('.specificcrop').value.trim()) return alert('Specify the crop under '+name+'.'),false;
       if(!(nv(c,'.area')>0)) return alert('Enter crop area for '+name+'.'),false;
       if(c.querySelector('.prod').value==='') return alert('Enter production for '+name+'.'),false;
       if(c.querySelector('.price').value==='') return alert('Enter farm gate price for '+name+'.'),false;
@@ -365,12 +366,12 @@ function optionsHtml(arr){return arr.map(x=>`<option>${x}</option>`).join('')}
 function cropChanged(sel){
  const c=sel.closest('.crop'), data=cropData(c), group=sel.value;
  const wrap=c.querySelector('.specificCropWrap'), label=c.querySelector('.specificCropLabel'), inp=c.querySelector('.specificcrop');
- const needsSpecific=['Vegetables','Fruit Trees','Other Tree / Perennial','Other'].includes(group);
+ const needsSpecific=['Vegetables','Fruit Trees','Other Tree / Perennial','Other','Onion'].includes(group);
  wrap.classList.toggle('hidden',!needsSpecific);
- if(group==='Vegetables') label.textContent='Specific Vegetable Crop *';
+ if(group==='Onion'){label.textContent='Onion type *';inp.placeholder='Onion (Red) or Onion (Multiplier)';inp.setAttribute('list','fpOnionTypes');}else{inp.removeAttribute('list');inp.placeholder='e.g. Tomato';} if(group==='Vegetables') label.textContent='Specific Vegetable Crop *';
  else if(group==='Fruit Trees') label.textContent='Specific Fruit Tree *';
  else if(group==='Other Tree / Perennial') label.textContent='Specific Tree / Perennial Crop *';
- else label.textContent='Specific Crop *';
+ else if(group!=='Onion') label.textContent='Specific Crop *';
  if(!needsSpecific) inp.value='';
  c.querySelectorAll('.seedtype').forEach(s=>{let old=s.value;s.innerHTML=optionsHtml(data.seedTypes);if(data.seedTypes.includes(old))s.value=old});
  c.querySelectorAll('.activity').forEach(s=>{let old=s.value;s.innerHTML=optionsHtml(data.activities);if(data.activities.includes(old))s.value=old;toggleActivityOther(s)});
@@ -501,7 +502,7 @@ function calc(){
    c.querySelector('.matTotal').textContent=money(rc.material);c.querySelector('.laborTotal').textContent=money(rc.labor);c.querySelector('.machineTotal').textContent=rc.reference?'Included in other / not separately reported':money(rc.machine);
    c.querySelector('.gross').textContent=money(g);c.querySelector('.cost').textContent=money(rc.total);c.querySelector('.net').textContent=money(n);
    c.querySelector('.bcr').textContent=rc.total?(g/rc.total).toFixed(2):'0';c.querySelector('.costkg').textContent=money(p?rc.total/p:0);
-   let displayCrop=(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value); review+=`<div class="reviewCrop"><span class="mini">${rc.reference?'Provincial reference cost':'Actual survey cost'}</span><br><b>${displayCrop}</b> <span class="mini">(${c.querySelector('.cropname').value})</span> • ${a.toFixed(3)} ha
+   let displayCrop=(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value); review+=`<div class="reviewCrop"><span class="mini">${rc.reference?(rc.reference.evidence.toLowerCase().includes('historical')?'Historical provincial cost estimate':'Provincial reference cost'):'Actual survey cost'}</span><br><b>${displayCrop}</b> <span class="mini">(${c.querySelector('.cropname').value})</span> • ${a.toFixed(3)} ha
    <div class="metrics"><div class="metric">Yield/ha<br><b>${a?(p/a).toFixed(2):0} kg</b></div><div class="metric">Material<br><b>${money(rc.material)}</b></div>
    <div class="metric">Labor<br><b>${money(rc.labor)}</b></div><div class="metric">Machinery<br><b>${money(rc.machine)}</b></div>
    <div class="metric">Total Cost<br><b>${money(rc.total)}</b></div><div class="metric">Gross<br><b>${money(g)}</b></div>
