@@ -144,7 +144,7 @@ h2,h3{color:#124c37!important}
 <div class="page"><div class="card"><h2>🗺️ Farm / Parcel Information</h2><div class="grid"><div><label>Parcel ID</label><input id="parcel" placeholder="Parcel 1"></div><div><label>Area (ha) *</label><input id="parea" type="number" step=".001" oninput="calc()"></div><div><label>Land Ownership *</label><select id="tenure"><option>Owned</option><option>Rented/Leased</option><option>Tenant</option><option>Other</option></select></div><div><label>Land Type</label><select><option>Upland</option><option>Lowland</option></select></div><div><label>Soil Type</label><input placeholder="Optional"></div><div><label>Irrigation</label><select id="irrig"><option>Irrigated</option><option>Rainfed</option><option>Other</option></select></div></div><button class="secondary" style="margin-top:12px" onclick="alert('GPS capture will use the phone location in the deployed PWA.')">📍 Get Location</button></div></div>
 <div class="page"><div class="card"><h2>🌱 Cropping Season</h2><div class="grid"><div><label>Season *</label><select id="season"><option>1st Cropping</option><option>2nd Cropping</option><option>3rd Cropping</option><option>Other</option></select></div><div><label>Cropping Year *</label><input id="year" type="number"></div><div><label>Start Date</label><input id="start" type="date"></div><div><label>End Date</label><input id="end" type="date"></div></div></div></div>
 <div class="page"><div class="card"><h2>🌾 Crops Planted & Costing</h2>
-<div class="notice">Encode actual quantities, rates and farm activities. FARMPro will compute all costs automatically.</div>
+<div class="notice">FARMPro automatically uses complete matching provincial reference costs. Actual quantities, rates and activities are collected only when no applicable reference is available.</div>
 <div id="crops"></div><button type="button" class="primary" onclick="addCrop()">＋ Add Crop</button>
 <div id="areaWarn" class="notice" style="margin-top:12px">Total crop area must not exceed parcel area.</div>
 <button type="button" id="reviewSurveyBtn" class="primary" style="width:100%;margin-top:14px;padding:14px;font-size:16px" onclick="openReview()">Review Survey →</button>
@@ -152,11 +152,82 @@ h2,h3{color:#124c37!important}
 <div class="page"><div class="card"><h2>✅ Review & Automatic Computation</h2><div id="review"></div><div class="notice" style="margin-top:12px">Yield/ha, Gross Income, Total Production Cost, Net Income and BCR are calculated automatically and are not encoded manually.</div></div></div>
 <div class="navbtns"><button type="button" id="back" class="secondary" onclick="goBack()">Back</button><button type="button" id="next" class="primary" onclick="goNext(this)">Next</button></div></section>
 <section id="list" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b id="listTitle">Records</b><span></span></div><div class="card" id="listBody"></div><button id="exportBtn" class="secondary hidden" onclick="exportQueue()">Export Pending Sync</button></section></main>
-<section id="settings" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b>Sync Settings</b><span></span></div><div class="card"><label>Central Server API Endpoint</label><input id="serverUrl" placeholder="https://your-server/api/submissions"><div class="mini">Kapag blanko, offline records remain Pending Sync. Kapag may endpoint na, FARMPro will automatically sync when internet returns.</div><button class="primary" style="margin-top:12px" onclick="saveSettings()">Save Settings</button></div></section>
+<section id="settings" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b>Sync Settings</b><span></span></div><div class="card"><h2>Provincial costing reference (device pilot)</h2><p class="mini">Import a reviewed Excel/CSV reference file on this device. This is not a centralized administrator upload yet.</p><p id="fpRefCount" class="mini"></p><input type="file" accept=".xlsx,.csv" onchange="FPRef.importFile(this.files[0]).catch(e=>alert(e.message));this.value=''"><p class="mini">Required headers: Province (or Scope / location), Crop, System / basis, Reference period, Material PHP/ha, Labor PHP/ha, Other PHP/ha, Total cost PHP/ha, Evidence class, Source / table. Regional, partial and proxy records are excluded.</p><hr><label>Central Server API Endpoint</label><input id="serverUrl" placeholder="https://your-server/api/submissions"><div class="mini">Kapag blanko, offline records remain Pending Sync. Kapag may endpoint na, FARMPro will automatically sync when internet returns.</div><button class="primary" style="margin-top:12px" onclick="saveSettings()">Save Settings</button></div></section>
 <script>
 let currentPage=0, cropCounter=0;
 const $=id=>document.getElementById(id);
 const pages=()=>[...document.querySelectorAll('#form .page')];
+
+/* Provincial cost reference pilot: local device only; no write to server. */
+const FPRef=(()=>{
+ const key='fpProvincialReferenceV1';
+ const norm=v=>String(v??'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+ const hdr=v=>norm(v).replace(/[^a-z0-9]/g,'');
+ const val=v=>{if(v==null||String(v).trim()==='')return null;const n=Number(String(v).replace(/[₱,]/g,''));return Number.isFinite(n)&&n>=0?n:null};
+ function parse(rows){
+  const h=rows[0]?.map(hdr)||[];
+  const idx=(...names)=>names.map(hdr).map(n=>h.indexOf(n)).find(i=>i>=0)??-1;
+  const fields={province:idx('Province','Scope / location'),scope:idx('Scope / location','Province'),crop:idx('Crop','Crop name'),system:idx('System / basis','Production system'),period:idx('Reference period','Reference year'),material:idx('Material PHP/ha','Material cost per ha'),labor:idx('Labor PHP/ha','Labor cost per ha'),other:idx('Other PHP/ha','Other cost per ha'),total:idx('Total cost PHP/ha','Total cost per ha'),evidence:idx('Evidence class'),source:idx('Source / table','Source'),url:idx('Source URL'),qc:idx('QC / limitations')};
+  if(['province','crop','system','period','material','labor','total','evidence','source'].some(k=>fields[k]<0))return {accepted:[],rejected:0,recognized:false};
+  const accepted=[];let rejected=0;
+  for(const row of rows.slice(1)){
+   if(!row.some(x=>String(x??'').trim()))continue;
+   const get=k=>fields[k]<0?'':String(row[fields[k]]??'').trim();
+   const r={province:get('province'),crop:get('crop'),system:get('system'),period:get('period'),evidence:get('evidence'),source:get('source'),url:get('url'),qc:get('qc'),material:val(get('material')),labor:val(get('labor')),other:val(get('other')),total:val(get('total'))};
+   if(r.other===null&&r.material!==null&&r.labor!==null&&r.total!==null&&Math.abs(r.total-r.material-r.labor)<.05)r.other=0;
+   const good=r.province&&r.crop&&r.system&&r.period&&r.source&&norm(r.province)===norm(get('scope'))&&/\bprovincial\b/.test(norm(r.evidence))&&!/regional|cluster|proxy|partial|candidate|national|unverified|incomplete/.test(norm(r.evidence+' '+r.qc))&&[r.material,r.labor,r.other,r.total].every(x=>x!==null)&&r.total>0&&Math.abs(r.material+r.labor+r.other-r.total)<.05;
+   if(!good){rejected++;continue}
+   r.id=JSON.stringify([norm(r.province),norm(r.crop),norm(r.system),r.period,r.source,r.material,r.labor,r.other,r.total]);
+   accepted.push(r);
+  }
+  return {accepted,rejected,recognized:true};
+ }
+ let data=[];try{const saved=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(saved))data=saved}catch{}
+ const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&norm(r.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(r.system).includes(norm(irrig))));
+ async function importFile(file){
+  if(!file)return;
+  if(file.size>20*1024*1024)throw Error('Maximum reference file size: 20 MB.');
+  if(!window.XLSX)await new Promise((resolve,reject)=>{let s=document.createElement('script');s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=resolve;s.onerror=()=>reject(Error('Spreadsheet reader unavailable. Connect to internet and retry.'));document.head.append(s)});
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let result=[],rejected=0,recognized=0;
+  for(const name of wb.SheetNames){const p=parse(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',blankrows:false}));result.push(...p.accepted);rejected+=p.rejected;recognized+=Number(p.recognized)}
+  result=[...new Map(result.map(r=>[r.id,r])).values()];
+  if(!recognized)throw Error('No recognized sheet. Use the provincial reference column template.');
+  if(!result.length)throw Error('No eligible complete provincial records; '+rejected+' row(s) excluded. Existing reference data retained.');
+  if(!confirm('Replace this device’s reference list with '+result.length+' eligible provincial records? '+rejected+' rows excluded.'))return;
+  localStorage.setItem(key,JSON.stringify(result));data=result;status();calc();alert('Imported '+result.length+' eligible records; '+rejected+' excluded.');
+ }
+ function status(){const e=document.getElementById('fpRefCount');if(e)e.textContent=data.length+' approved-format provincial record(s) on this device.'}
+ function resolve(c){
+  let box=c.querySelector('.fpRefBox');
+  if(!box){box=document.createElement('div');box.className='notice fpRefBox';box.innerHTML='<strong>Costing source</strong><p class="fpRefMessage" style="margin:5px 0"></p><select class="fpRefSelect" aria-label="Select applicable production system and reference period" style="display:none"></select><input class="fpRefPinned" type="hidden">';c.insertBefore(box,c.querySelector('.costsec'))}
+  const sel=box.querySelector('.fpRefSelect'),pin=box.querySelector('.fpRefPinned'),msg=box.querySelector('.fpRefMessage');
+  const province=document.getElementById('province')?.value||'',crop=c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname')?.value||'',irrig=document.getElementById('irrig')?.value||'';
+  const candidates=matches(province,crop,irrig);
+  let pinned=null;try{pinned=JSON.parse(pin.value||'null')}catch{}
+  if(pinned&&norm(pinned.province)===norm(province)&&norm(pinned.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
+  const signature=JSON.stringify(candidates.map(r=>r.id));
+  if(sel.dataset.signature!==signature){const prior=sel.value||pinned?.id||'';sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.add(new Option('None of these systems apply — actual survey cost','actual'));sel.value=candidates.some(r=>r.id===prior)||prior==='actual'?prior:'';sel.dataset.signature=signature;}
+  // Single matching province/crop reference is automatic; multiple systems require explicit selection.
+  if(candidates.length===1&&sel.value!=='actual'&&!sel.value)sel.value=candidates[0].id;
+  if(!candidates.length)sel.value='';
+  sel.style.display=candidates.length?'block':'none';
+  const ref=candidates.find(r=>r.id===sel.value)||null;
+  pin.value=ref?JSON.stringify(ref):'';
+  const pending=candidates.length>1&&!sel.value;
+  msg.textContent=ref?'Provincial reference • '+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
+  c.querySelectorAll('.costsec').forEach(e=>{e.hidden=!!ref||pending;e.style.display=ref||pending?'none':''});
+  return {ref,pending};
+ }
+ function costs(c,manual){
+  const {ref,pending}=resolve(c);if(!ref)return {...manual,costing_mode:pending?'reference_selection_required':'actual_survey_cost'};
+  const a=nv(c,'.area'), material=ref.material*a,labor=ref.labor*a,other=ref.other*a;
+  return {seed:null,fert:null,pest:null,material,labor,machine:0,other,total:material+labor+other,costing_mode:'provincial_reference_cost',reference:{...ref,basis:'PHP per hectare',area_ha:a,other_includes_unsplit_costs:true}};
+ }
+ return {parse,matches,importFile,status,resolve,costs};
+})();
+document.addEventListener('change',e=>{if(e.target.matches('.fpRefSelect,#province,#irrig,.specificcrop'))calc()});
+document.addEventListener('input',e=>{if(e.target.matches('#province,.specificcrop'))calc()});
+
 const CROP_MASTER={
  Rice:{seedTypes:['Hybrid','Inbred','Traditional / Local'],activities:['Land preparation / Plowing','Harrowing','Land leveling','Seedbed preparation','Seeding / Direct seeding','Transplanting','Fertilizer application','Weeding','Herbicide application','Insecticide application','Fungicide application','Molluscicide application','Irrigation / Water management','Harvesting','Threshing','Hauling / Transport','Drying','Other – Specify']},
  Corn:{seedTypes:['Hybrid','Open-Pollinated Variety (OPV)','Traditional / Local'],activities:['Land preparation / Plowing','Harrowing','Furrowing','Planting / Seeding','Replanting / Gap filling','Fertilizer application','Side-dressing','Weeding / Cultivation','Herbicide application','Insecticide application','Other crop protection','Harvesting','Dehusking / Shelling','Hauling / Transport','Drying','Other – Specify']},
@@ -205,6 +276,7 @@ function openReview(){
  const cs=[...document.querySelectorAll('#crops .crop')];
  if(cs.length===0){alert('Please add at least one crop before continuing.');return;}
  for(const c of cs){
+   if(FPRef.resolve(c).pending){alert('Select the applicable provincial cost reference first.');return;}
    const group=c.querySelector('.cropname')?.value||'Crop';
    const specific=c.querySelector('.specificcrop')?.value.trim()||'';
    if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other'].includes(group) && !specific){
@@ -419,7 +491,7 @@ function rowCosts(c){
  c.querySelector('.machine-subtotal').textContent=money(machine);
  c.querySelectorAll('.other-row').forEach(r=>other+=nv(r,'.amount'));
  c.querySelector('.other-subtotal').textContent=money(other);
- return {seed,fert,pest,labor,machine,other,material:seed+fert+pest,total:seed+fert+pest+labor+machine+other};
+ return FPRef.costs(c,{seed,fert,pest,labor,machine,other,material:seed+fert+pest,total:seed+fert+pest+labor+machine+other});
 }
 function calc(){
  let A=0,G=0,C=0,N=0,review='';
@@ -429,7 +501,7 @@ function calc(){
    c.querySelector('.matTotal').textContent=money(rc.material);c.querySelector('.laborTotal').textContent=money(rc.labor);c.querySelector('.machineTotal').textContent=money(rc.machine);
    c.querySelector('.gross').textContent=money(g);c.querySelector('.cost').textContent=money(rc.total);c.querySelector('.net').textContent=money(n);
    c.querySelector('.bcr').textContent=rc.total?(g/rc.total).toFixed(2):'0';c.querySelector('.costkg').textContent=money(p?rc.total/p:0);
-   let displayCrop=(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value); review+=`<div class="reviewCrop"><b>${displayCrop}</b> <span class="mini">(${c.querySelector('.cropname').value})</span> • ${a.toFixed(3)} ha
+   let displayCrop=(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value); review+=`<div class="reviewCrop"><span class="mini">${rc.reference?'Provincial reference cost':'Actual survey cost'}</span><br><b>${displayCrop}</b> <span class="mini">(${c.querySelector('.cropname').value})</span> • ${a.toFixed(3)} ha
    <div class="metrics"><div class="metric">Yield/ha<br><b>${a?(p/a).toFixed(2):0} kg</b></div><div class="metric">Material<br><b>${money(rc.material)}</b></div>
    <div class="metric">Labor<br><b>${money(rc.labor)}</b></div><div class="metric">Machinery<br><b>${money(rc.machine)}</b></div>
    <div class="metric">Total Cost<br><b>${money(rc.total)}</b></div><div class="metric">Gross<br><b>${money(g)}</b></div>
@@ -447,15 +519,15 @@ function chemicalItems(c){return [...c.querySelectorAll('.pest-list .chemical-ro
 function collect(){
  return {submission_id:'FP-'+Date.now(),created_at:new Date().toISOString(),survey_date:$('surveyDate').value,enumerator:$('enumerator').value,province:$('province').value,municipality:$('mun').value,barangay:$('brgy').value,farmer:$('farmer').value,sex:$('sex').value,age:+$('age').value||null,contact:$('contact').value,civil_status:$('civilStatus').value,educational_attainment:$('education').value,years_farming_experience:+$('farmYears').value||0,primary_occupation:$('primaryOccupation').value,farming_engagement:$('farmingEngagement').value,organization_member:$('orgMember').value,organization_name:$('orgMember').value==='Yes'?$('orgName').value:'',received_assistance:$('assistance').value,assistance_types:$('assistance').value==='Yes'?selectedValues('assistType'):[],assistance_sources:$('assistance').value==='Yes'?selectedValues('assistSource'):[],training_last_3_years:$('training').value,number_of_trainings:$('training').value==='Yes'?(+$('trainingCount').value||0):0,parcel_id:$('parcel').value,parcel_area_ha:+$('parea').value||0,tenure:$('tenure').value,irrigation:$('irrig').value,cropping:$('season').value,year:+$('year').value,
  crops:[...document.querySelectorAll('#crops > .crop')].map(c=>{let rc=rowCosts(c);return {crop_group:c.querySelector('.cropname').value,specific_crop:c.querySelector('.specificcrop')?.value||'',crop:(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value),variety:c.querySelector('.variety').value,area:nv(c,'.area'),production_kg:nv(c,'.prod'),farmgate_price_per_kg:nv(c,'.price'),
- seeds:seedItems(c),fertilizers:fertilizerItems(c),pesticides:chemicalItems(c),
- labor:[...c.querySelectorAll('.labor-row')].map(r=>({activity:r.querySelector('.activity').value,activity_other:r.querySelector('.activityother')?.value||'',labor_type:r.querySelector('.labtype').value,workers:nv(r,'.workers'),days:nv(r,'.days'),rate_per_worker_day:nv(r,'.rate'),cost:nv(r,'.workers')*nv(r,'.days')*nv(r,'.rate')})),
- machinery:[...c.querySelectorAll('.machine-row')].map(r=>({machine:r.querySelector('.machname').value,basis:r.querySelector('.basis').value,quantity:nv(r,'.qty'),rate:nv(r,'.rate'),cost:nv(r,'.qty')*nv(r,'.rate')})),
- other_costs:[...c.querySelectorAll('.other-row')].map(r=>({description:r.querySelector('.desc').value,amount:nv(r,'.amount')})),cost_summary:rc};})};
+ costing_mode:rc.costing_mode,cost_reference:rc.reference||null,seeds:rc.reference?[]:seedItems(c),fertilizers:rc.reference?[]:fertilizerItems(c),pesticides:rc.reference?[]:chemicalItems(c),
+ labor:rc.reference?[]:[...c.querySelectorAll('.labor-row')].map(r=>({activity:r.querySelector('.activity').value,activity_other:r.querySelector('.activityother')?.value||'',labor_type:r.querySelector('.labtype').value,workers:nv(r,'.workers'),days:nv(r,'.days'),rate_per_worker_day:nv(r,'.rate'),cost:nv(r,'.workers')*nv(r,'.days')*nv(r,'.rate')})),
+ machinery:rc.reference?[]:[...c.querySelectorAll('.machine-row')].map(r=>({machine:r.querySelector('.machname').value,basis:r.querySelector('.basis').value,quantity:nv(r,'.qty'),rate:nv(r,'.rate'),cost:nv(r,'.qty')*nv(r,'.rate')})),
+ other_costs:rc.reference?[]:[...c.querySelectorAll('.other-row')].map(r=>({description:r.querySelector('.desc').value,amount:nv(r,'.amount')})),cost_summary:rc};})};
 }
 function legacySubmit(){let q=JSON.parse(localStorage.fpQueue||'[]');q.push(collect());localStorage.fpQueue=JSON.stringify(q);alert('Survey submitted to Sync Queue.');home()}
 function legacyShowList(t){$('menu').classList.add('hidden');$('form').classList.add('hidden');$('list').classList.remove('hidden');let a=JSON.parse(localStorage[t==='draft'?'fpDrafts':'fpQueue']||'[]');$('listTitle').textContent=t==='draft'?'Drafts':'Sync Data';$('listBody').innerHTML=a.length?a.map(x=>`<p><b>${x.farmer||'Unnamed'}</b><br><span class="pill">${x.crops?.length||0} crop(s)</span></p>`).join(''):'No records.';$('exportBtn').classList.toggle('hidden',t==='draft')}
 function legacyExportQueue(){let q=JSON.parse(localStorage.fpQueue||'[]');if(!q.length)return alert('Queue empty');let b=new Blob([JSON.stringify({farmpro_sync_version:'0.6',submissions:q},null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='FarmPro_Sync_v0.6.json';a.click()}
-calc();renderPage();
+FPRef.status();calc();renderPage();
 
 /* ===== FARMPro v0.6 Offline-Safe Engine ===== */
 const FP_ACCOUNTS=Array.from({length:10},(_,i)=>({username:`enumerator${String(i+1).padStart(2,'0')}`,name:`Enumerator ${String(i+1).padStart(2,'0')}`}));
@@ -499,6 +571,7 @@ async function resumeDraft(id){let r=await getRec(id);if(!r||r.owner!==currentUs
 async function deleteDraft(id){if(!confirm('Delete this draft?'))return;let r=await getRec(id);if(r?.owner===currentUser.username)await delRec(id);showList('draft');updateDashboard()}
 async function submit(){
  if(!currentUser)return;
+ if([...document.querySelectorAll('#crops > .crop')].some(c=>FPRef.resolve(c).pending)){alert('Select the applicable provincial reference first.');return;}
  // Force the latest form state to IndexedDB before finalizing.
  await saveDraft();
  let data=collect(), now=new Date().toISOString(), sid=activeDraftId||uid('INT');
