@@ -152,7 +152,7 @@ h2,h3{color:#124c37!important}
 <div class="page"><div class="card"><h2>✅ Review & Automatic Computation</h2><div id="review"></div><div class="notice" style="margin-top:12px">Yield/ha, Gross Income, Total Production Cost, Net Income and BCR are calculated automatically and are not encoded manually.</div></div></div>
 <div class="navbtns"><button type="button" id="back" class="secondary" onclick="goBack()">Back</button><button type="button" id="next" class="primary" onclick="goNext(this)">Next</button></div></section>
 <section id="list" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b id="listTitle">Records</b><span></span></div><div class="card" id="listBody"></div><button id="exportBtn" class="secondary hidden" onclick="exportQueue()">Export Pending Sync</button></section></main>
-<section id="settings" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b>Sync Settings</b><span></span></div><div class="card"><h2>Provincial costing reference (device pilot)</h2><p class="mini">Import a reviewed Excel/CSV reference file on this device. This is not a centralized administrator upload yet.</p><p id="fpRefCount" class="mini"></p><input type="file" accept=".xlsx,.csv" onchange="FPRef.importFile(this.files[0]).catch(e=>alert(e.message));this.value=''"><p class="mini">Required headers: Province (or Scope / location), Crop, System / basis, Reference period, Material PHP/ha, Labor PHP/ha, Other PHP/ha, Total cost PHP/ha, Evidence class, Source / table. Regional, partial and proxy records are excluded.</p><hr><label>Central Server API Endpoint</label><input id="serverUrl" placeholder="https://your-server/api/submissions"><div class="mini">Kapag blanko, offline records remain Pending Sync. Kapag may endpoint na, FARMPro will automatically sync when internet returns.</div><button class="primary" style="margin-top:12px" onclick="saveSettings()">Save Settings</button></div></section>
+<section id="settings" class="hidden"><div class="toprow"><button class="secondary" onclick="home()">← Home</button><b>Sync Settings</b><span></span></div><div class="card"><h2>Central provincial costing reference</h2><p id="fpRefCount" class="mini"></p><button type="button" class="secondary" onclick="FPRef.refresh()">Refresh provincial reference</button><p class="mini">Reference data is published by the administrator and cached for offline interviews.</p><hr><label>Central Server API Endpoint</label><input id="serverUrl" placeholder="https://your-server/api/submissions"><div class="mini">Kapag blanko, offline records remain Pending Sync. Kapag may endpoint na, FARMPro will automatically sync when internet returns.</div><button class="primary" style="margin-top:12px" onclick="saveSettings()">Save Settings</button></div></section>
 <script>
 let currentPage=0, cropCounter=0;
 const $=id=>document.getElementById(id);
@@ -182,21 +182,21 @@ const FPRef=(()=>{
   }
   return {accepted,rejected,recognized:true};
  }
- let data=[];try{const saved=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(saved))data=saved}catch{}
- const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&norm(r.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(r.system).includes(norm(irrig))));
- async function importFile(file){
-  if(!file)return;
-  if(file.size>20*1024*1024)throw Error('Maximum reference file size: 20 MB.');
-  if(!window.XLSX)await new Promise((resolve,reject)=>{let s=document.createElement('script');s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=resolve;s.onerror=()=>reject(Error('Spreadsheet reader unavailable. Connect to internet and retry.'));document.head.append(s)});
-  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let result=[],rejected=0,recognized=0;
-  for(const name of wb.SheetNames){const p=parse(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',blankrows:false}));result.push(...p.accepted);rejected+=p.rejected;recognized+=Number(p.recognized)}
-  result=[...new Map(result.map(r=>[r.id,r])).values()];
-  if(!recognized)throw Error('No recognized sheet. Use the provincial reference column template.');
-  if(!result.length)throw Error('No eligible complete provincial records; '+rejected+' row(s) excluded. Existing reference data retained.');
-  if(!confirm('Replace this device’s reference list with '+result.length+' eligible provincial records? '+rejected+' rows excluded.'))return;
-  localStorage.setItem(key,JSON.stringify(result));data=result;status();calc();alert('Imported '+result.length+' eligible records; '+rejected+' excluded.');
- }
- function status(){const e=document.getElementById('fpRefCount');if(e)e.textContent=data.length+' approved-format provincial record(s) on this device.'}
+
+ const endpoint='https://farmpro-cost-reference.delrosariowarren-3398.workers.dev/references';
+ let data=[],version=null,loaded=false,loading=null;
+ const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&norm(r.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||(['irrigated','rainfed'].includes(norm(irrig))&&norm(r.system).includes(norm(irrig)))));
+ function cache(write,value){return new Promise((resolve,reject)=>{
+   const q=indexedDB.open('FarmProReferenceCache',1);q.onupgradeneeded=()=>q.result.createObjectStore('reference');q.onerror=()=>reject(q.error);
+   q.onsuccess=()=>{const d=q.result,t=d.transaction('reference',write?'readwrite':'readonly'),s=t.objectStore('reference'),r=write?s.put(value,'current'):s.get('current');t.oncomplete=()=>{d.close();resolve(r.result)};t.onerror=()=>{d.close();reject(t.error)}};
+ })}
+ function apply(p){if(!p||!Array.isArray(p.records))throw Error('Invalid reference response');version=p.version||null;data=p.records.map(r=>({...r,dataset_version:version}));loaded=true}
+ async function refresh(){if(loading)return loading;loading=(async()=>{
+   try{if(!loaded){const cached=await cache(false);if(cached)apply(cached)}}catch{}
+   try{const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Reference API HTTP '+response.status);const next=await response.json();apply(next);try{await cache(true,next)}catch(e){console.warn('Reference cache unavailable',e)}}catch(e){console.warn('Reference refresh unavailable',e)}
+   status();calc();
+ })().finally(()=>loading=null);return loading}
+ function status(){const e=document.getElementById('fpRefCount');if(e)e.textContent=loaded?data.length+' eligible provincial record(s) · '+(version||'No published dataset yet'):'Reference database not yet available. Connect to the internet to initialize.'}
  function resolve(c){
   let box=c.querySelector('.fpRefBox');
   if(!box){box=document.createElement('div');box.className='notice fpRefBox';box.innerHTML='<strong>Costing source</strong><p class="fpRefMessage" style="margin:5px 0"></p><select class="fpRefSelect" aria-label="Select applicable production system and reference period" style="display:none"></select><input class="fpRefPinned" type="hidden">';c.insertBefore(box,c.querySelector('.costsec'))}
@@ -206,24 +206,24 @@ const FPRef=(()=>{
   let pinned=null;try{pinned=JSON.parse(pin.value||'null')}catch{}
   if(pinned&&norm(pinned.province)===norm(province)&&norm(pinned.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
   const matchKey=JSON.stringify([norm(province),norm(crop),norm(irrig)]), signature=JSON.stringify(candidates.map(r=>r.id));
-  if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.add(new Option('No applicable production system — actual survey cost','actual'));sel.value=candidates.some(r=>r.id===prior)||prior==='actual'?prior:'';sel.dataset.signature=signature;}
+  if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.value=candidates.some(r=>r.id===prior)?prior:'';sel.dataset.signature=signature;}
   // Single matching province/crop reference is automatic; multiple systems require explicit selection.
-  if(candidates.length===1&&sel.value!=='actual'&&!sel.value)sel.value=candidates[0].id;
+  if(candidates.length===1&&!sel.value)sel.value=candidates[0].id;
   if(!candidates.length)sel.value='';
   sel.style.display=candidates.length?'block':'none';
   const ref=candidates.find(r=>r.id===sel.value)||null;
-  pin.value=ref?JSON.stringify(ref):'';
-  const pending=candidates.length>1&&!sel.value;
-  msg.textContent=ref?'Provincial reference • '+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
+  pin.value=ref?JSON.stringify({...ref,dataset_version:ref.dataset_version||version}):'';
+  const unavailable=!loaded&&!ref;const pending=unavailable||(candidates.length>1&&!sel.value);
+  msg.textContent=ref?'Provincial reference • '+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha.':unavailable?'Reference database not yet initialized. Connect to the internet before completing this interview.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
   c.querySelectorAll('.costsec').forEach(e=>{e.hidden=!!ref||pending;e.style.display=ref||pending?'none':''});
   return {ref,pending};
  }
  function costs(c,manual){
   const {ref,pending}=resolve(c);if(!ref)return {...manual,costing_mode:pending?'reference_selection_required':'actual_survey_cost'};
   const a=nv(c,'.area'), material=ref.material*a,labor=ref.labor*a,other=ref.other*a;
-  return {seed:null,fert:null,pest:null,material,labor,machine:0,other,total:material+labor+other,costing_mode:'provincial_reference_cost',reference:{...ref,basis:'PHP per hectare',area_ha:a,other_includes_unsplit_costs:true,machinery_cost_not_separately_reported:true}};
+  return {seed:null,fert:null,pest:null,material,labor,machine:0,other,total:material+labor+other,costing_mode:'provincial_reference_cost',reference:{...ref,dataset_version:ref.dataset_version||version,basis:'PHP per hectare',area_ha:a,other_includes_unsplit_costs:true,machinery_cost_not_separately_reported:true}};
  }
- return {parse,matches,importFile,status,resolve,costs};
+ return {parse,matches,refresh,status,resolve,costs};
 })();
 document.addEventListener('change',e=>{if(e.target.matches('.fpRefSelect,#province,#irrig,.specificcrop'))calc()});
 document.addEventListener('input',e=>{if(e.target.matches('#province,.specificcrop'))calc()});
@@ -266,7 +266,7 @@ function renderPage(){
   $('back').style.visibility=currentPage===0?'hidden':'visible';
   $('next').textContent=currentPage===4?'Submit / Sync':'Next';
   $('next').style.display=currentPage===3?'none':'inline-block';
-  if(currentPage===4){try{calc();}catch(err){console.error('FARMPro review calculation error:',err);}}
+  if(currentPage===3){FPRef.refresh();} if(currentPage===4){try{calc();}catch(err){console.error('FARMPro review calculation error:',err);}}
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function goBack(){
@@ -276,7 +276,7 @@ function openReview(){
  const cs=[...document.querySelectorAll('#crops .crop')];
  if(cs.length===0){alert('Please add at least one crop before continuing.');return;}
  for(const c of cs){
-   if(FPRef.resolve(c).pending){alert('Select the applicable provincial cost reference first.');return;}
+   if(FPRef.resolve(c).pending){alert('Load the provincial reference database and select the applicable reference if multiple records match.');return;}
    const group=c.querySelector('.cropname')?.value||'Crop';
    const specific=c.querySelector('.specificcrop')?.value.trim()||'';
    if(['Vegetables','Fruit Trees','Other Tree / Perennial','Other'].includes(group) && !specific){
@@ -527,7 +527,7 @@ function collect(){
 function legacySubmit(){let q=JSON.parse(localStorage.fpQueue||'[]');q.push(collect());localStorage.fpQueue=JSON.stringify(q);alert('Survey submitted to Sync Queue.');home()}
 function legacyShowList(t){$('menu').classList.add('hidden');$('form').classList.add('hidden');$('list').classList.remove('hidden');let a=JSON.parse(localStorage[t==='draft'?'fpDrafts':'fpQueue']||'[]');$('listTitle').textContent=t==='draft'?'Drafts':'Sync Data';$('listBody').innerHTML=a.length?a.map(x=>`<p><b>${x.farmer||'Unnamed'}</b><br><span class="pill">${x.crops?.length||0} crop(s)</span></p>`).join(''):'No records.';$('exportBtn').classList.toggle('hidden',t==='draft')}
 function legacyExportQueue(){let q=JSON.parse(localStorage.fpQueue||'[]');if(!q.length)return alert('Queue empty');let b=new Blob([JSON.stringify({farmpro_sync_version:'0.6',submissions:q},null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='FarmPro_Sync_v0.6.json';a.click()}
-FPRef.status();calc();renderPage();
+FPRef.status();calc();renderPage();FPRef.refresh();window.addEventListener('online',()=>FPRef.refresh());
 
 /* ===== FARMPro v0.6 Offline-Safe Engine ===== */
 const FP_ACCOUNTS=Array.from({length:10},(_,i)=>({username:`enumerator${String(i+1).padStart(2,'0')}`,name:`Enumerator ${String(i+1).padStart(2,'0')}`}));
@@ -571,7 +571,7 @@ async function resumeDraft(id){let r=await getRec(id);if(!r||r.owner!==currentUs
 async function deleteDraft(id){if(!confirm('Delete this draft?'))return;let r=await getRec(id);if(r?.owner===currentUser.username)await delRec(id);showList('draft');updateDashboard()}
 async function submit(){
  if(!currentUser)return;
- if([...document.querySelectorAll('#crops > .crop')].some(c=>FPRef.resolve(c).pending)){alert('Select the applicable provincial reference first.');return;}
+ if([...document.querySelectorAll('#crops > .crop')].some(c=>FPRef.resolve(c).pending)){alert('Load the provincial reference database and select the applicable reference if multiple records match.');return;}
  // Force the latest form state to IndexedDB before finalizing.
  await saveDraft();
  let data=collect(), now=new Date().toISOString(), sid=activeDraftId||uid('INT');
