@@ -205,8 +205,8 @@ const FPRef=(()=>{
   const candidates=matches(province,crop,irrig);
   let pinned=null;try{pinned=JSON.parse(pin.value||'null')}catch{}
   if(pinned&&norm(pinned.province)===norm(province)&&norm(pinned.crop)===norm(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
-  const signature=JSON.stringify(candidates.map(r=>r.id));
-  if(sel.dataset.signature!==signature){const prior=sel.value||pinned?.id||'';sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.add(new Option('None of these systems apply — actual survey cost','actual'));sel.value=candidates.some(r=>r.id===prior)||prior==='actual'?prior:'';sel.dataset.signature=signature;}
+  const matchKey=JSON.stringify([norm(province),norm(crop),norm(irrig)]), signature=JSON.stringify(candidates.map(r=>r.id));
+  if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.add(new Option('No applicable production system — actual survey cost','actual'));sel.value=candidates.some(r=>r.id===prior)||prior==='actual'?prior:'';sel.dataset.signature=signature;}
   // Single matching province/crop reference is automatic; multiple systems require explicit selection.
   if(candidates.length===1&&sel.value!=='actual'&&!sel.value)sel.value=candidates[0].id;
   if(!candidates.length)sel.value='';
@@ -221,7 +221,7 @@ const FPRef=(()=>{
  function costs(c,manual){
   const {ref,pending}=resolve(c);if(!ref)return {...manual,costing_mode:pending?'reference_selection_required':'actual_survey_cost'};
   const a=nv(c,'.area'), material=ref.material*a,labor=ref.labor*a,other=ref.other*a;
-  return {seed:null,fert:null,pest:null,material,labor,machine:0,other,total:material+labor+other,costing_mode:'provincial_reference_cost',reference:{...ref,basis:'PHP per hectare',area_ha:a,other_includes_unsplit_costs:true}};
+  return {seed:null,fert:null,pest:null,material,labor,machine:0,other,total:material+labor+other,costing_mode:'provincial_reference_cost',reference:{...ref,basis:'PHP per hectare',area_ha:a,other_includes_unsplit_costs:true,machinery_cost_not_separately_reported:true}};
  }
  return {parse,matches,importFile,status,resolve,costs};
 })();
@@ -498,7 +498,7 @@ function calc(){
  document.querySelectorAll('#crops > .crop').forEach(c=>{
    let a=nv(c,'.area'),p=nv(c,'.prod'),pr=nv(c,'.price'),rc=rowCosts(c),g=p*pr,n=g-rc.total;
    A+=a;G+=g;C+=rc.total;N+=n;
-   c.querySelector('.matTotal').textContent=money(rc.material);c.querySelector('.laborTotal').textContent=money(rc.labor);c.querySelector('.machineTotal').textContent=money(rc.machine);
+   c.querySelector('.matTotal').textContent=money(rc.material);c.querySelector('.laborTotal').textContent=money(rc.labor);c.querySelector('.machineTotal').textContent=rc.reference?'Included in other / not separately reported':money(rc.machine);
    c.querySelector('.gross').textContent=money(g);c.querySelector('.cost').textContent=money(rc.total);c.querySelector('.net').textContent=money(n);
    c.querySelector('.bcr').textContent=rc.total?(g/rc.total).toFixed(2):'0';c.querySelector('.costkg').textContent=money(p?rc.total/p:0);
    let displayCrop=(c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname').value); review+=`<div class="reviewCrop"><span class="mini">${rc.reference?'Provincial reference cost':'Actual survey cost'}</span><br><b>${displayCrop}</b> <span class="mini">(${c.querySelector('.cropname').value})</span> • ${a.toFixed(3)} ha
