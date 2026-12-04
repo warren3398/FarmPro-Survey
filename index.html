@@ -185,8 +185,9 @@ const FPRef=(()=>{
 
  const endpoint='https://farmpro-cost-reference.delrosariowarren-3398.workers.dev/references';
  let data=[],version=null,loaded=false,loading=null;
- const cropKey=v=>{const n=norm(v);return ({'red onion':'onion (red)','multiplier onion':'onion (multiplier)','shallot':'onion (multiplier)','kamote':'sweet potato','sweetpotato':'sweet potato'})[n]||n};
- const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&cropKey(r.crop)===cropKey(crop)&&(!/\b(irrigated|rainfed)\b/i.test(r.system)||(['irrigated','rainfed'].includes(norm(irrig))&&norm(r.system).includes(norm(irrig)))));
+ const cropKey=v=>{const n=norm(v);return ({'red onion':'onion (red)','multiplier onion':'onion (multiplier)','shallot':'onion (multiplier)','kamote':'sweet potato','sweetpotato':'sweet potato','palay':'rice','corn (unspecified)':'corn','chayote':'sayote','potato':'white potato'})[n]||n};
+ const irrigationMatches=(r,irrig)=>{const s=norm(r.system),i=norm(irrig);if(/\b(non[- ]irrigated|rainfed)\b/.test(s))return i==='rainfed';if(/\birrigated\b/.test(s))return i==='irrigated';return true};
+ const matches=(province,crop,irrig)=>data.filter(r=>norm(r.province)===norm(province)&&cropKey(r.crop)===cropKey(crop)&&irrigationMatches(r,irrig));
  function cache(write,value){return new Promise((resolve,reject)=>{
    const q=indexedDB.open('FarmProReferenceCache',1);q.onupgradeneeded=()=>q.result.createObjectStore('reference');q.onerror=()=>reject(q.error);
    q.onsuccess=()=>{const d=q.result,t=d.transaction('reference',write?'readwrite':'readonly'),s=t.objectStore('reference'),r=write?s.put(value,'current'):s.get('current');t.oncomplete=()=>{d.close();resolve(r.result)};t.onerror=()=>{d.close();reject(t.error)}};
@@ -205,17 +206,17 @@ const FPRef=(()=>{
   const province=document.getElementById('province')?.value||'',crop=c.querySelector('.specificcrop')?.value.trim()||c.querySelector('.cropname')?.value||'',irrig=document.getElementById('irrig')?.value||'';
   const candidates=matches(province,crop,irrig);
   let pinned=null;try{pinned=JSON.parse(pin.value||'null')}catch{}
-  if(pinned&&norm(pinned.province)===norm(province)&&cropKey(pinned.crop)===cropKey(crop)&&(!/\b(irrigated|rainfed)\b/i.test(pinned.system)||!['irrigated','rainfed'].includes(norm(irrig))||norm(pinned.system).includes(norm(irrig)))&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
+  if(pinned&&norm(pinned.province)===norm(province)&&cropKey(pinned.crop)===cropKey(crop)&&irrigationMatches(pinned,irrig)&&!candidates.some(r=>r.id===pinned.id))candidates.push(pinned);
   const matchKey=JSON.stringify([norm(province),norm(crop),norm(irrig)]), signature=JSON.stringify(candidates.map(r=>r.id));
-  if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));sel.value=candidates.some(r=>r.id===prior)?prior:'';sel.dataset.signature=signature;}
+  if(sel.dataset.signature!==signature||sel.dataset.matchKey!==matchKey){const prior=sel.dataset.matchKey===matchKey?(sel.value||pinned?.id||''):(pinned&&candidates.some(r=>r.id===pinned.id)?pinned.id:'');sel.dataset.matchKey=matchKey;sel.replaceChildren(new Option('Select applicable reference',''));for(const r of candidates)sel.add(new Option(r.system+' | '+r.period+' | '+r.source,r.id));if(candidates.length)sel.add(new Option('No listed production system / cost period applies','not-applicable'));sel.value=candidates.some(r=>r.id===prior)||prior==='not-applicable'?prior:'';sel.dataset.signature=signature;}
   // Single matching province/crop reference is automatic; multiple systems require explicit selection.
-  if(candidates.length===1&&!sel.value)sel.value=candidates[0].id;
+  if(candidates.length===1&&!sel.value&&!candidates[0].requires_applicability_confirmation)sel.value=candidates[0].id;
   if(!candidates.length)sel.value='';
   sel.style.display=candidates.length?'block':'none';
   const ref=candidates.find(r=>r.id===sel.value)||null;
   pin.value=ref?JSON.stringify({...ref,dataset_version:ref.dataset_version||version}):'';
-  const unavailable=!loaded&&!ref;const pending=unavailable||(candidates.length>1&&!sel.value);
-  msg.textContent=ref?(ref.evidence.toLowerCase().includes('historical')?'Historical provincial estimate (nominal reference-year PHP; not current actual cost) • ':'Provincial reference • ')+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha. '+(ref.qc||''):unavailable?'Reference database not yet initialized. Connect to the internet before completing this interview.':pending?'Multiple applicable provincial records. Select the correct production system / period before continuing.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
+  const unavailable=!loaded&&!ref;const pending=unavailable||(candidates.length>0&&!sel.value);
+  msg.textContent=ref?(ref.evidence.toLowerCase().includes('historical')?'Historical provincial estimate (nominal reference-year PHP; not current actual cost) • ':'Provincial reference • ')+ref.province+' | '+ref.crop+' | '+ref.system+' | '+ref.period+' • '+ref.source+' • Material '+money(ref.material)+'/ha; Labor '+money(ref.labor)+'/ha; Other '+money(ref.other)+'/ha. '+(ref.qc||''):unavailable?'Reference database not yet initialized. Connect to the internet before completing this interview.':pending?'Confirm the production system and cost period applicable to this farm. Costs then compute automatically. If none applies, actual survey costing is required.':'Actual survey cost — no applicable provincial reference. Encode actual costs below.';
   c.querySelectorAll('.costsec').forEach(e=>{e.hidden=!!ref||pending;e.style.display=ref||pending?'none':''});
   return {ref,pending};
  }
